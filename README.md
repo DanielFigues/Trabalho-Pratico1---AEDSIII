@@ -1,5 +1,20 @@
-# TP1, TP2 e TP3 - Algoritmos e Estruturas de Dados III (PUC Minas)
-### CRUD Sequencial + Ordenação Externa (TP1), CRUD Indexado com Árvore B+, Hash Estendido e Listas Invertidas (TP2) e Compactação + Casamento de Padrões (TP3) — Base de dados: Jogos da Steam
+# Trabalho Prático II - Algoritmos e Estruturas de Dados III (PUC Minas)
+### CRUD indexado com Árvore B+, Hashing Estendido e Listas Invertidas — Base de dados: Jogos da Steam
+
+**Dupla:** Davi Lucas Dias Morais e Daniel Pimenta
+
+Este repositório reúne todas as etapas do trabalho prático. **O foco desta entrega é a Etapa 2
+(TP2): CRUD com apoio de índices**, descrita logo abaixo. As etapas anteriores e seguintes
+continuam no projeto e estão documentadas no fim deste arquivo:
+
+| Etapa | Conteúdo | Seção |
+|-------|----------|-------|
+| **TP2 (esta entrega)** | **Árvore B+, Hashing Estendido, duas listas invertidas e CRUD indexado** | [Etapa 2](#etapa-2--indexação-árvore-b-hashing-estendido-e-listas-invertidas) |
+| TP1 | Arquivo sequencial (CRUD com lápide) e ordenação externa | [Etapa 1](#etapa-1--arquivo-sequencial-e-ordenação-externa) |
+| TP3 | Compactação (Huffman e LZW) e casamento de padrões (KMP e Boyer-Moore) | [Etapa 3](#etapa-3--compactação-e-casamento-de-padrões) |
+
+**Vídeo de apresentação do TP2:** [`docs/video-tp2-aed3.mp4`](docs/video-tp2-aed3.mp4) (3 minutos,
+com prints reais da execução).
 
 Tema escolhido: dataset público **"Steam Store Games"** (Kaggle), com ~27 mil
 jogos da plataforma Steam (`data/steam.csv`).
@@ -21,71 +36,6 @@ java -cp out Main
 O programa cria/usa o arquivo binário em `data/steam.bin`. Ao escolher a
 opção 1 do menu, ele carrega `data/steam.csv` para dentro desse arquivo
 binário (é criado automaticamente na primeira execução).
-
-## Entidade e tipos de campo exigidos
-
-A entidade `Game` (model/Game.java) representa um jogo, cobrindo os 5 tipos
-de campo pedidos no enunciado:
-
-| Requisito                        | Campo             | Observação |
-|-----------------------------------|--------------------|------------|
-| String de tamanho fixo            | `developer`        | 30 bytes fixos (trunca/preenche com espaço) |
-| String de tamanho variável        | `name`             | `DataOutputStream.writeUTF` |
-| Data                              | `releaseDate`      | gravada como `epochDay` (long) |
-| Lista de valores com separador    | `genres`           | separador `;` (mesmo separador já usado no CSV original) |
-| Inteiro / Float                   | `price` (float), `positiveRatings`/`negativeRatings` (int) | |
-
-O `appid` da Steam é usado como **id** (chave primária) do registro.
-
-## Estrutura do arquivo binário (GameFile)
-
-```
-[Cabeçalho] int  -> último id utilizado (4 bytes)
-[Registro]  byte lápide (' ' válido / '*' removido) | int tamanho | byte[tamanho] vetor de bytes do objeto
-[Registro]  ...
-```
-
-`model/Game.java` cuida apenas da (de)serialização do objeto em si
-(`toByteArray`/`fromByteArray`). `file/GameFile.java` é quem envolve esse
-vetor de bytes com a lápide e o indicador de tamanho, e implementa o CRUD:
-
-- **create**: grava no fim do arquivo, atualizando o cabeçalho quando um id
-  novo (maior que o último usado) é inserido.
-- **read(id)**: varredura sequencial; para registros inválidos (removidos)
-  ou com id diferente, pula direto `tamanho` bytes sem desserializar o
-  objeto inteiro (otimização simples).
-- **update**: se o novo registro serializado tem o mesmo tamanho do antigo,
-  sobrescreve no próprio local; se o tamanho mudou, marca o antigo como
-  removido (lápide) e grava o novo no fim do arquivo — exatamente como pede
-  o enunciado.
-- **delete(id)**: apenas marca a lápide do registro como removido.
-
-## Ordenação Externa (`sort/ExternalSort.java`)
-
-Implementa **Intercalação Balanceada de Múltiplos Caminhos** (Balanced
-Multiway External Merge Sort), recebendo como parâmetros:
-
-- **número de caminhos** — quantidade de arquivos temporários usados tanto
-  na distribuição quanto na intercalação;
-- **número máximo de registros em memória primária** — tamanho de cada bloco
-  ordenado em memória (run inicial).
-
-**Fase 1 — Distribuição:** lê apenas os registros *válidos* do arquivo de
-origem em blocos de até N registros, ordena cada bloco em memória (por id)
-e grava os blocos ordenados alternadamente nos arquivos-caminho.
-
-**Fase 2 — Intercalação:** a cada rodada, agrupa uma run de cada um dos
-arquivos-caminho e faz a intercalação (k-way merge, com fila de prioridade)
-delas em uma única run maior, distribuindo o resultado nos arquivos da
-próxima geração. Repete até restar uma única run.
-
-Como só os registros válidos entram na ordenação, o arquivo resultante já
-sai **compactado** (sem lápides nem espaços de registros antigos) — como
-pedido no enunciado.
-
-Ao final, o menu pergunta se o usuário deseja substituir o arquivo binário
-principal pelo arquivo ordenado, para que as operações de CRUD seguintes
-passem a atuar sobre ele.
 
 ## Etapa 2 — Indexação (Árvore B+, Hashing Estendido e Listas Invertidas)
 
@@ -228,6 +178,73 @@ java -cp out tests.Etapa2Tests          # roda a partir da pasta raiz do projeto
 
 Resultado: 285.909 verificações, 0 falhas. Tempo médio de uma leitura por id nessa execução:
 varredura sequencial ≈ 46 ms, Árvore B+ ≈ 0,004 ms, Hash ≈ 0,005 ms.
+
+## Etapa 1 — Arquivo sequencial e ordenação externa
+
+### Entidade e tipos de campo exigidos
+
+A entidade `Game` (model/Game.java) representa um jogo, cobrindo os 5 tipos
+de campo pedidos no enunciado:
+
+| Requisito                        | Campo             | Observação |
+|-----------------------------------|--------------------|------------|
+| String de tamanho fixo            | `developer`        | 30 bytes fixos (trunca/preenche com espaço) |
+| String de tamanho variável        | `name`             | `DataOutputStream.writeUTF` |
+| Data                              | `releaseDate`      | gravada como `epochDay` (long) |
+| Lista de valores com separador    | `genres`           | separador `;` (mesmo separador já usado no CSV original) |
+| Inteiro / Float                   | `price` (float), `positiveRatings`/`negativeRatings` (int) | |
+
+O `appid` da Steam é usado como **id** (chave primária) do registro.
+
+### Estrutura do arquivo binário (GameFile)
+
+```
+[Cabeçalho] int  -> último id utilizado (4 bytes)
+[Registro]  byte lápide (' ' válido / '*' removido) | int tamanho | byte[tamanho] vetor de bytes do objeto
+[Registro]  ...
+```
+
+`model/Game.java` cuida apenas da (de)serialização do objeto em si
+(`toByteArray`/`fromByteArray`). `file/GameFile.java` é quem envolve esse
+vetor de bytes com a lápide e o indicador de tamanho, e implementa o CRUD:
+
+- **create**: grava no fim do arquivo, atualizando o cabeçalho quando um id
+  novo (maior que o último usado) é inserido.
+- **read(id)**: varredura sequencial; para registros inválidos (removidos)
+  ou com id diferente, pula direto `tamanho` bytes sem desserializar o
+  objeto inteiro (otimização simples).
+- **update**: se o novo registro serializado tem o mesmo tamanho do antigo,
+  sobrescreve no próprio local; se o tamanho mudou, marca o antigo como
+  removido (lápide) e grava o novo no fim do arquivo — exatamente como pede
+  o enunciado.
+- **delete(id)**: apenas marca a lápide do registro como removido.
+
+### Ordenação Externa (`sort/ExternalSort.java`)
+
+Implementa **Intercalação Balanceada de Múltiplos Caminhos** (Balanced
+Multiway External Merge Sort), recebendo como parâmetros:
+
+- **número de caminhos** — quantidade de arquivos temporários usados tanto
+  na distribuição quanto na intercalação;
+- **número máximo de registros em memória primária** — tamanho de cada bloco
+  ordenado em memória (run inicial).
+
+**Fase 1 — Distribuição:** lê apenas os registros *válidos* do arquivo de
+origem em blocos de até N registros, ordena cada bloco em memória (por id)
+e grava os blocos ordenados alternadamente nos arquivos-caminho.
+
+**Fase 2 — Intercalação:** a cada rodada, agrupa uma run de cada um dos
+arquivos-caminho e faz a intercalação (k-way merge, com fila de prioridade)
+delas em uma única run maior, distribuindo o resultado nos arquivos da
+próxima geração. Repete até restar uma única run.
+
+Como só os registros válidos entram na ordenação, o arquivo resultante já
+sai **compactado** (sem lápides nem espaços de registros antigos) — como
+pedido no enunciado.
+
+Ao final, o menu pergunta se o usuário deseja substituir o arquivo binário
+principal pelo arquivo ordenado, para que as operações de CRUD seguintes
+passem a atuar sobre ele.
 
 ## Etapa 3 — Compactação e Casamento de Padrões
 
