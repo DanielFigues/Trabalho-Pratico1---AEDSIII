@@ -4,6 +4,7 @@ import model.Game;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -24,6 +25,14 @@ import java.util.function.Consumer;
  *   - update(Game)          -> atualiza no próprio local (mesmo tamanho) ou
  *                              apaga (lápide) + reinsere no fim (tamanho mudou)
  *   - delete(id)             -> marca a lápide do registro como removido
+ *
+ * Etapa 2 (indexação): as mesmas operações também existem por ENDEREÇO
+ * (posição da lápide do registro no arquivo), que é o valor guardado nos
+ * índices (Árvore B+ e Hashing Estendido):
+ *   - append(Game)          -> grava no fim e devolve o endereço
+ *   - readAt(endereço)      -> lê direto o registro, sem varrer o arquivo
+ *   - updateAt(end., Game)  -> devolve o endereço final (muda se o tamanho mudou)
+ *   - deleteAt(endereço)    -> marca a lápide
  */
 public class GameFile implements AutoCloseable {
 
@@ -32,8 +41,10 @@ public class GameFile implements AutoCloseable {
     public static final long HEADER_SIZE = 4L; // int = último id utilizado
 
     private final RandomAccessFile raf;
+    private final String path;
 
     public GameFile(String path) throws IOException {
+        this.path = path;
         this.raf = new RandomAccessFile(path, "rw");
         if (raf.length() < HEADER_SIZE) {
             raf.seek(0);
@@ -66,6 +77,15 @@ public class GameFile implements AutoCloseable {
      * o id informado é respeitado e o cabeçalho é atualizado se necessário.
      */
     public synchronized int create(Game game) throws IOException {
+        append(game);
+        return game.getId();
+    }
+
+    /**
+     * Mesmo que create, mas devolve o ENDEREÇO (posição da lápide) onde o
+     * registro foi gravado. É esse endereço que vai para os índices.
+     */
+    public synchronized long append(Game game) throws IOException {
         int lastId = getLastId();
         if (game.getId() <= 0) {
             game.setId(lastId + 1);
@@ -73,15 +93,94 @@ public class GameFile implements AutoCloseable {
         if (game.getId() > lastId) {
             setLastId(game.getId());
         }
-        appendRecord(game.toByteArray());
-        return game.getId();
+        return appendRecord(game.toByteArray());
     }
 
-    private void appendRecord(byte[] payload) throws IOException {
-        raf.seek(raf.length());
-        raf.writeByte(LAPIDE_VALIDO);
-        raf.writeInt(payload.length);
-        raf.write(payload);
+    private long appendRecord(byte[] payload) throws IOException {
+        long addr = raf.length();
+        // Grava lápide + tamanho + dados de uma vez só (uma única escrita no disco).
+        byte[] rec = new byte[1 + 4 + payload.length];
+        rec[0] = LAPIDE_VALIDO;
+        rec[1] = (byte) (payload.length >>> 24);
+        rec[2] = (byte) (payload.length >>> 16);
+        rec[3] = (byte) (payload.length >>> 8);
+        rec[4] = (byte) payload.length;
+        System.arraycopy(payload, 0, rec, 5, payload.length);
+        raf.seek(addr);
+        raf.write(rec);
+        return addr;
+    }
+
+    // ---------------------------------------------------------------
+    // Acesso por endereço (usado pelos índices)
+    // ---------------------------------------------------------------
+
+    /** Lê o registro que começa no endereço informado; null se ele estiver removido. */
+    public synchronized Game readAt(long addr) throws IOException {
+        if (addr < HEADER_SIZE || addr >= raf.length()) {
+            throw new IOException("Endereço fora do arquivo de dados: " + addr);
+        }
+        raf.seek(addr);
+        byte lapide = raf.readByte();
+        int tamanho = raf.readInt();
+        if (lapide != LAPIDE_VALIDO) {
+            return null;
+        }
+        byte[] payload = new byte[tamanho];
+        raf.readFully(payload);
+        return Game.fromByteArray(payload);
+    }
+
+    /**
+     * Atualiza o registro do endereço informado e devolve o endereço final:
+     * o mesmo, se o novo registro tem o mesmo tamanho (sobrescreve no lugar), ou o
+     * do fim do arquivo, se o tamanho mudou (lápide no antigo + novo no fim).
+     */
+    public synchronized long updateAt(long addr, Game game) throws IOException {
+        raf.seek(addr + 1);
+        int tamanhoAntigo = raf.readInt();
+        byte[] novoPayload = game.toByteArray();
+        if (novoPayload.length == tamanhoAntigo) {
+            raf.write(novoPayload);
+            return addr;
+        }
+        raf.seek(addr);
+        raf.writeByte(LAPIDE_REMOVIDO);
+        return appendRecord(novoPayload);
+    }
+
+    /** Marca a lápide do registro que começa no endereço informado. */
+    public synchronized void deleteAt(long addr) throws IOException {
+        raf.seek(addr);
+        raf.writeByte(LAPIDE_REMOVIDO);
+    }
+
+    /** Percorre os registros válidos informando o endereço de cada um (para construir os índices). */
+    public synchronized void forEachValidWithAddress(BiConsumer<Long, Game> action) throws IOException {
+        long len = raf.length();
+        // Leitura sequencial com buffer, por um descritor próprio (não mexe na posição do raf).
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(
+                new java.io.FileInputStream(path), 1 << 16))) {
+            in.skipNBytes(HEADER_SIZE);
+            long pos = HEADER_SIZE;
+            while (pos < len) {
+                byte lapide = in.readByte();
+                int tamanho = in.readInt();
+                byte[] payload = new byte[tamanho];
+                in.readFully(payload);
+                if (lapide == LAPIDE_VALIDO) {
+                    action.accept(pos, Game.fromByteArray(payload));
+                }
+                pos += 1 + 4 + tamanho;
+            }
+        }
+    }
+
+    /** Esvazia o arquivo de dados (só o cabeçalho com último id = 0). */
+    public synchronized void truncate() throws IOException {
+        raf.setLength(0);
+        raf.seek(0);
+        raf.writeInt(0);
     }
 
     // ---------------------------------------------------------------
